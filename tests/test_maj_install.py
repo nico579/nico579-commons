@@ -402,6 +402,8 @@ def faux_programme(dossier: Path, version: str, *, meurt_aussitot: bool) -> str:
     else:
         nom = "app"
         corps = f"#!/bin/sh\necho \"{version} $*\" > \"$(dirname \"$0\")/demarre-{version}-$1.txt\"\n"
+        # Son cgroup, pour vérifier qu'il n'est pas resté dans l'unité de l'assistant.
+        corps += f"cat /proc/self/cgroup > \"$(dirname \"$0\")/cgroup-{version}-$1.txt\" 2>/dev/null\n"
         if not meurt_aussitot:
             corps += "sleep 10\n"
         (dossier / nom).write_text(corps)
@@ -460,6 +462,24 @@ class AssistantReel(Base):
         self.assertIn("--ouvrir", (install / "demarre-nouvelle---ouvrir.txt").read_text())
         self.assertIn("watch --loop 60", (install / "demarre-nouvelle-watch.txt").read_text())
         self.assertEqual([p.name for p in install.glob("demarre-ancienne*")], [])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "cgroups systemd : Linux seul")
+    def test_relance_dans_une_portee_a_soi(self):
+        # blink2video #164 : relancée par un simple « & », l'application restait
+        # dans le cgroup de l'unité transitoire de l'assistant (<app>-update-…),
+        # et systemd la tuait à la fin de celle-ci. Là où systemd-run --user
+        # répond, elle doit naître dans sa propre portée.
+        essai = subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--", "true"],
+                               capture_output=True, timeout=30, check=False) \
+            if shutil.which("systemd-run") else None
+        if essai is None or essai.returncode != 0:
+            self.skipTest("systemd-run --user --scope indisponible")
+        install, _ = self.lancer_scenario(nouvelle_meurt=False)
+        cgroup = install / "cgroup-nouvelle---ouvrir.txt"
+        self.assertTrue(self.attendre(lambda: cgroup.exists() and cgroup.stat().st_size > 0))
+        chemin = cgroup.read_text().strip().splitlines()[-1]
+        self.assertTrue(chemin.endswith(".scope"), chemin)
+        self.assertNotIn("-update-", chemin)
 
     def test_nouvelle_version_qui_meurt_remet_l_ancienne(self):
         install, staging = self.lancer_scenario(nouvelle_meurt=True)
