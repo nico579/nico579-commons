@@ -10,4 +10,4 @@ tuiles : tuiles raster WMTS ou XYZ téléchargées dans un MBTiles).
 L'inventaire et le suivi du chantier : INVENTAIRE.md.
 """
 
-__version__ = "0.7.0"
+__version__ = "0.7.1"

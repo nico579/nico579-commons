@@ -604,6 +604,28 @@ use_launchd() {
 use_systemd() {
     [ "$system_name" = "Linux" ] && [ -n "$service_unit" ] && [ -f "$service_file" ]
 }
+# Sous systemd, l'assistant tourne dans une unite transitoire (<app>-update-...)
+# ou dans la portee d'un terminal : un simple « & » laisse l'application dans ce
+# cgroup, et systemd la tue quand l'unite se termine (blink2video #164). Une
+# portee a soi, comme relance.PORTEE_SYSTEMD : systemd-run --scope y inscrit son
+# propre PID puis execute la commande, le PID reste donc celui qu'on surveille.
+# Essai a vide d'abord ; sinon, le « & » d'avant.
+scope_checked=""
+scope_ok=""
+run_detached() {
+    if [ -z "$scope_checked" ]; then
+        scope_checked=1
+        if [ "$system_name" = "Linux" ] && command -v systemd-run >/dev/null 2>&1 \
+                && systemd-run --user --scope --quiet -- true </dev/null >/dev/null 2>&1; then
+            scope_ok=1
+        fi
+    fi
+    if [ -n "$scope_ok" ]; then
+        (cd "$working_dir" && exec systemd-run --user --scope --quiet -- "$@" </dev/null >/dev/null 2>&1) &
+    else
+        (cd "$working_dir" && exec "$@" </dev/null >/dev/null 2>&1) &
+    fi
+}
 start_version() {
     root=$1
     exe=$root/$executable_relative
@@ -650,11 +672,11 @@ start_version() {
                     esac
                 done
             fi
-            (cd "$working_dir" && exec "$exe" "$@" </dev/null >/dev/null 2>&1) &
+            run_detached "$exe" "$@"
             [ -n "$first_pid" ] || first_pid=$!
         done < "$relaunch_file"
     else
-        (cd "$working_dir" && exec "$exe" </dev/null >/dev/null 2>&1) &
+        run_detached "$exe"
         first_pid=$!
     fi
     sleep 5
